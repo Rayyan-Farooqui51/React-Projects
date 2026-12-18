@@ -1,0 +1,1425 @@
+﻿=== FILE: \eslint.config.js ===
+import js from '@eslint/js'
+import globals from 'globals'
+import reactHooks from 'eslint-plugin-react-hooks'
+import reactRefresh from 'eslint-plugin-react-refresh'
+import { defineConfig, globalIgnores } from 'eslint/config'
+
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{js,jsx}'],
+    extends: [
+      js.configs.recommended,
+      reactHooks.configs.flat.recommended,
+      reactRefresh.configs.vite,
+    ],
+    languageOptions: {
+      globals: globals.browser,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+  },
+])
+
+=== FILE: \vite.config.js ===
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
+
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [react(),tailwindcss()],
+})
+
+=== FILE: \src\App.jsx ===
+import { useEffect, useState } from 'react'
+import {useDispatch} from "react-redux"
+import './App.css'
+import authService from './appwrite/auth';
+import { login, logout } from './store/authSlice';
+import { Header, Footer } from './components/index';
+import {Outlet} from "react-router-dom"
+
+function App() {
+
+    const [loading, setLoading] = useState(true);
+    const dispatch = useDispatch();   
+    
+    useEffect(()=>{
+        authService.getCurrentUser()
+        .then((userData) => {
+            if(userData){
+                dispatch(login({userData}))
+            }
+            else{
+                dispatch(logout())
+            }
+        })
+        .finally(()=> setLoading(false))
+    },[])
+
+    return !loading ? (
+        <div className='min-h-screen flex flex-wrap content-between bg-gray-400'>
+            <div className='w-full block'>
+                <Header/>
+                <main>
+                <Outlet/>
+                </main>
+                <Footer/>
+            </div>
+        </div>
+    ) : (null)
+}
+
+export default App
+
+=== FILE: \src\main.jsx ===
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import App from './App.jsx'
+import './index.css'
+import { Provider } from 'react-redux'
+import store from './store/store.js'
+import { RouterProvider, createBrowserRouter } from 'react-router-dom'
+import Home from './pages/Home.jsx'
+import { AuthLayout, Login } from './components/index.js'
+
+import AddPost from "./pages/AddPost";
+import Signup from './pages/Signup'
+import EditPost from "./pages/EditPost";
+
+import Post from "./pages/Post";
+
+import AllPosts from "./pages/AllPosts";
+
+const router = createBrowserRouter([
+    {
+        path:"/",
+        element:<App/>,
+        children:[
+            {
+                path:"/",
+                element: <Home/>
+            },
+            {
+                path:"/login",
+                element:(
+                    <AuthLayout authentication={false}>
+                        <Login/>
+                    </AuthLayout>
+                )
+            },
+            {
+            path: "/signup",
+            element: (
+                <AuthLayout authentication={false}>
+                    <Signup />
+                </AuthLayout>
+            ),
+            },
+            {
+                path: "/all-posts",
+                element: (
+                    <AuthLayout authentication>
+                        {" "}
+                        <AllPosts />
+                    </AuthLayout>
+                ),
+            },
+            {
+                path: "/add-post",
+                element: (
+                    <AuthLayout authentication>
+                        {" "}
+                        <AddPost />
+                    </AuthLayout>
+                ),
+            },
+            {
+                path: "/edit-post/:slug",
+                element: (
+                    <AuthLayout authentication>
+                        {" "}
+                        <EditPost />
+                    </AuthLayout>
+                ),
+            },
+            {
+                path: "/post/:slug",
+                element: <Post />,
+            },
+            
+        ]
+    }
+])
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <Provider store={store}>
+        <RouterProvider router={router}/>
+    </Provider>
+  </React.StrictMode>,
+)
+
+=== FILE: \src\appwrite\auth.js ===
+import conf from "../conf/conf.js"
+import {Client, Account, ID} from "appwrite"
+
+export class AuthService{
+    client = new Client();
+    account;
+
+    constructor(){
+        this.client
+            .setEndpoint(conf.aapwriteUrl)
+            .setProject(conf.aapwriteProjectId);
+        this.account = new Account(this.client);
+    }
+
+    async createAccount({email, password, name}){
+        try {
+            const userAccount = await this.account.create({userId:ID.unique(), email, password, name});
+            
+            if (userAccount) {
+                return this.login({email, password});
+            }
+            else{
+                return userAccount;
+            }
+            
+        } catch (error) {
+            console.log("Appwrite service :: createAccount :: error",error);
+
+        }
+    }
+
+    async login({email, password}){
+        
+        try {
+            return await this.account.createEmailPasswordSession({email, password});
+            
+        } catch (error) {
+            console.log("Appwrite service :: login :: error",error);
+
+        }
+    }
+
+    async getCurrentUser(){
+        try {
+            return await this.account.get();
+
+        } catch (error) {
+            console.log("Appwrite service :: getCurrentUser :: error",error);
+        }
+
+        return null;
+    }
+
+    async logout(){
+        try {
+            await this.account.deleteSession();
+
+        } catch (error) {
+            console.log("Appwrite service :: logout :: error",error);  
+        }
+    }
+}
+
+const authService = new AuthService();
+export default authService;
+=== FILE: \src\appwrite\config.js ===
+import conf from "../conf/conf.js"
+import {Client, ID, Databases, Storage, Query} from "appwrite"
+
+export class Service{
+    client = new Client();
+    databases;
+    bucket;
+
+    constructor(){
+        this.client
+            .setEndpoint(conf.aapwriteUrl)
+            .setProject(conf.aapwriteProjectId);
+        this.databases = new Databases(this.client);
+        this.bucket = new Storage(this.client)
+    }
+
+    async createPost({title, slug, content, featuredImage, status, userId}){
+        try {
+            return await this.databases.createDocument(
+                conf.aapwriteDatabaseId,
+                conf.aapwriteCollectionId,
+                slug,
+                {
+                    title,
+                    content,
+                    featuredImage,
+                    status,
+                    userId
+                }
+            )
+            
+        } catch (error) {
+            console.log("Appwrite service :: createPost :: error", error);   
+        }
+    }
+
+    async updatePost(slug, {title, content, featuredImage, status}){
+        try {
+            return await this.databases.updateDocument(
+                conf.aapwriteDatabaseId,
+                conf.aapwriteCollectionId,
+                slug,
+                {
+                    title,
+                    content,
+                    featuredImage,
+                    status
+                }
+           );
+        } catch (error) {
+            console.log("Appwrite service :: updatePost :: error", error);   
+        }
+    }
+
+    async deletePost(slug){
+        try {
+            await this.databases.deleteDocument(
+                conf.aapwriteDatabaseId,
+                conf.aapwriteCollectionId,
+                slug
+            )
+            return true;
+        } catch (error) {
+            console.log("Appwrite service :: deletePost :: error", error);
+            return false;
+        }
+    }
+
+    async getPost(slug){
+        try {
+            return await this.databases.getDocument(
+                conf.aapwriteDatabaseId,
+                conf.aapwriteCollectionId,
+                slug,
+            )
+            
+        } catch (error) {
+            console.log("Appwrite service :: getPost :: error", error);
+            return false;
+        }
+    }
+
+    async getPosts(queries = [Query.equal("status","active")]){
+        try {
+            return await this.databases.listDocuments(
+                conf.aapwriteDatabaseId,
+                conf.aapwriteCollectionId,
+                queries,
+            )
+        } catch (error) {
+            console.log("Appwrite service :: getPosts :: error", error);
+            return false;
+        }
+    }
+
+    // file upload service
+
+    async uploadFile(file){
+        try {
+            return await this.bucket.createFile(
+                conf.aapwriteBucketId,
+                ID.unique(),
+                file
+            )
+            
+        } catch (error) {
+            console.log("Appwrite service :: uploadFile :: error", error);
+            return false;
+        }
+    }
+
+    async deleteFile(fileId){
+        try {
+            await this.bucket.deleteFile(
+                conf.aapwriteBucketId,
+                fileId
+            );
+            return true;
+        } catch (error) {
+            console.log("Appwrite service :: deleteFile :: error", error);
+            return false;
+        }
+    }
+
+    getFilePreview(fileId){
+        return this.bucket.getFilePreview(
+            conf.aapwriteBucketId,
+            fileId
+        );
+    }
+}
+
+const service = new Service();
+export default service;
+
+=== FILE: \src\components\AuthLayout.jsx ===
+import { useEffect, useState } from "react";
+import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+
+function AuthLayout({ children, authentication = true }) {
+
+    const navigate = useNavigate();
+    const [loader, setLoader] = useState(true);
+    const authStatus = useSelector(state => state.auth.status)
+
+    useEffect(() => {
+        if (authentication && authStatus !== authentication) {
+            navigate("/login")
+        }
+        else if (!authentication && authStatus !== authentication) {
+            navigate("/")
+        }
+        setLoader(false)
+    }, [authStatus, navigate, authentication])
+
+    return loader ? <h1>Loading...</h1> : <>{children}</>
+}
+
+export default AuthLayout;
+=== FILE: \src\components\Button.jsx ===
+function Button({
+    children,
+    type = 'button',
+    bgColor= 'bg-blue-600',
+    textColor = 'text-white',
+    className = '',
+    ...props
+}) {
+    return (
+        <button className={`px-4 py-4 rounded-lg ${bgColor} ${className}`} {...props}>
+            {children}
+        </button>
+    );
+}
+
+export default Button;
+=== FILE: \src\components\index.js ===
+import Header from "./Header/Header"
+import Footer from "./Footer/Footer"
+import Container from "./container/Container"
+import Logo from "./Logo"
+import LogoutBtn from "./Header/LogoutBtn"
+import Select from "./Select"
+import PostCard from "./PostCard"
+import Input from "./Input"
+import Login from "./Login"
+import Signup from "./Signup"
+import AuthLayout from "./AuthLayout"
+import Button from "./Button"
+import RTE from "./RTE"
+import PostForm from "./post-form/PostForm"
+
+export {
+    Header,
+    Footer,
+    Container,
+    Logo,
+    LogoutBtn,
+    Input,
+    Select,
+    PostCard,
+    Login,
+    Signup,
+    AuthLayout,
+    Button,
+    RTE,
+    PostForm
+}
+=== FILE: \src\components\Input.jsx ===
+import React, { useId } from "react";
+
+const Input = React.forwardRef(function Input({
+    label,
+    type = "text",
+    className = "",
+    ...props
+}, ref){
+    const id = useId();
+    return (
+        <div className="w-full">
+            {label && <label
+            className="inline-block mb-1 pl-1"
+            htmlFor={id}>
+                {label}
+            </label>
+            }
+
+            <input type={type}
+            className={`px-3 py-2 rounded-lg bg-white text-black outline-none focus:bg-gray-50 duration-200 border border-gray-200 w-full ${className}`}
+            ref = {ref}
+            {...props}
+            id = {id}
+            />
+        </div>
+    )
+})
+
+export default Input;
+=== FILE: \src\components\Login.jsx ===
+import { useState } from "react";
+import {Link, useNavigate} from "react-router-dom";
+import {login as storeLogin} from "../store/authSlice"
+import {Button, Logo, Input} from "./index";
+import { useDispatch } from "react-redux";
+import authService from "../appwrite/auth";
+import {useForm} from "react-hook-form";
+
+function Login() {
+    const navigate = useNavigate();
+    const dispatch = useDispatch();
+    const {register, handleSubmit} = useForm();
+    const [error, setError] = useState("");
+
+    const login = async(data) => {
+        setError("")
+
+        try {
+            const session = await authService.login(data)
+            if(session){
+                const userData = await authService.getCurrentUser();
+                if(userData) dispatch(storeLogin({userData}));
+                navigate("/")
+            } 
+        } catch (error) {
+            setError(error.message)
+        }
+    }
+    return (
+        <div className="flex items-center justify-center w-full">
+            
+            <div className="mx-auto w-full max-w-lg bg-gray-100 rounded-xl p-10 border border-black/10">
+            
+                <div className="mb-2 flex justify-center">
+            
+                    <span className="inline-block w-full max-w-25">
+                        <Logo width = "100px"/>
+                    </span>
+            
+                </div>
+
+                <h2 className="text-center text-2xl font-bold leading-tight">Sign in to your  account</h2>
+                
+                <p className="mt-2 text-center text-base text-black/60">
+                    Don&apos;t have any account?&nbsp;
+                    <Link
+                    to="/signup"
+                    className="font-medium text-primary transition-all duration-200 hover:underline"
+                    >
+                        Sign up
+                    </Link>
+                </p>
+                
+                {error && <p className="text-red-600 mt-8 text-center">{error}</p>}
+
+                <form onSubmit={handleSubmit(login)} className="mt-">
+
+                    <div className="space-y-5">
+                        <Input
+                        label="Email: "
+                        placeholder = "Enter your email"
+                        type = "email"
+                        {...register("email", {
+                            required: true,
+                            validate: {
+                                matchPatern: (value) => /^\w+([.-]?\w+)*@\w([.-]?\w+)*(\.\w{2,3})+$/.test(value) || "Email address must be a valid address"
+                            }
+                        })}
+                        />
+
+                        <Input 
+                        label = "Password: "
+                        type = "password"
+                        placeholder = "Enter your password"
+                        {...register("password", {
+                            required: true
+                        })}
+                        />
+
+                        <Button
+                        type="submit"
+                        className = "w-full"
+                        >Login</Button>
+                    </div>
+
+                </form>
+
+            </div>
+        
+        </div>
+    );
+}
+
+export default Login;
+=== FILE: \src\components\Logo.jsx ===
+function Logo({width = "100px"}) {
+    return (
+        <div>Logo</div>
+    );
+}
+
+export default Logo; 
+=== FILE: \src\components\PostCard.jsx ===
+import service from "../appwrite/config";
+import {Link} from "react-router-dom"
+
+function PostCard({$id, title, featuredImage}) {
+    return (
+        <Link to={`/post/${$id}`}>
+            <div className="w-full bg-gray-100 rounded-xl p-4">
+                <div className="w-full justify-center mb-4">
+                    <img src={service.getFilePreview(featuredImage)} alt={title} className="rounded-xl"/>
+                </div>
+                <h2 className="text-xl font-bold">{title}</h2>    
+            </div>
+
+        </Link>
+    );
+}
+
+export default PostCard;
+=== FILE: \src\components\RTE.jsx ===
+import { Editor } from "@tinymce/tinymce-react";
+import { Controller } from "react-hook-form";
+
+function RTE({ name, control, label, defaultValue = "" }) {
+    return (
+        <div className="w-full">
+            {label && <label className="inline-block mb-1 pl-1">{label}</label>}
+
+            <Controller
+                name={name || "content"}
+                control={control}
+                render={({ field: { onChange } }) => (
+                    <Editor
+                        initialValue={defaultValue}
+                        init={{
+                            initialValue: defaultValue,
+                            height: 500,
+                            menubar: true,
+                            plugins: [
+                                "image",
+                                "advlist",
+                                "autolink",
+                                "lists",
+                                "link",
+                                "image",
+                                "charmap",
+                                "preview",
+                                "anchor",
+                                "searchreplace",
+                                "visualblocks",
+                                "code",
+                                "fullscreen",
+                                "insertdatetime",
+                                "media",
+                                "table",
+                                "code",
+                                "help",
+                                "wordcount",
+                                "anchor",
+                            ],
+                            toolbar: "undo redo | blocks | image | bold italic forecolor | alignleft aligncenter bold italic forecolor | alignleft aligncenter alignright alignjustify | bullist numlist outdent indent |removeformat | help",
+                            content_style: "body { font-family:Helvetica,Arial,sans-serif; font-size:14px }"
+                        }}
+                        onEditorChange={onChange}
+                    />
+                )}
+            />
+        </div>
+    );
+}
+
+export default RTE;
+=== FILE: \src\components\Select.jsx ===
+import React, {useId} from "react";
+
+function Select({
+    options,
+    label,
+    className='',
+    ...props
+},ref) {
+
+    const id = useId();
+
+    return (
+        <div className="w-full">
+            {label && <label htmlFor={id} className=""></label>}
+
+            <select
+            {...props}
+            ref={ref}
+            id={id}
+            className={`px-3 py-2 rounded-lg bg-white text-black outline-none focus:bg-gray-50 duration-200 border border-gray-200 w-full ${className}`}>
+                {options?.map((option) => (
+                    <option key={option} value={option}>
+                        {option}
+                    </option>
+                ))}
+            </select>
+        </div>
+    );
+}
+
+export default React.forwardRef(Select);
+=== FILE: \src\components\Signup.jsx ===
+import { useState } from "react";
+import {Link, useNavigate} from "react-router-dom";
+import {login} from "../store/authSlice"
+import {Button, Logo, Input} from "./index";
+import { useDispatch } from "react-redux";
+import authService from "../appwrite/auth";
+import {useForm} from "react-hook-form";
+
+function Signup() {
+    const navigate = useNavigate();
+    const dispatch = useDispatch();
+    const {register, handleSubmit} = useForm();
+    const [error, setError] = useState("");
+
+    const create = async(data) => {
+        setError("")
+
+        try {
+            const userData = await authService.createAccount(data)
+
+            if(userData){
+               const userData = await authService.getCurrentUser();
+               
+               if(userData) dispatch(login({userData}))
+               navigate("/")
+            }
+        } catch (error) {
+            setError(error.message)
+        }
+    }
+    
+    return (
+        <div className="flex items-center justify-center">
+            
+            <div className="mx-auto w-full max-w-lg bg-gray-100 rounded-xl p-10 border border-black/10">
+
+                <div className="mb-2 flex justify-center">
+            
+                    <span className="inline-block w-full max-w-25">
+                        <Logo width = "100px"/>
+                    </span>
+            
+                </div>
+
+                <h2 className="text-center text-2xl font-bold leading-tight">Sign up to create account</h2>
+                
+                <p className="mt-2 text-center text-base text-black/60">
+                    Already have an account?&nbsp;
+                    <Link
+                    to="/login"
+                    className="font-medium text-primary transition-all duration-200 hover:underline"
+                    >
+                        Sign In
+                    </Link>
+                </p>
+
+                {error && <p className="text-red-600 mt-8 text-center">{error}</p>}
+
+                <form onSubmit={handleSubmit(create)} className="mt-8">
+
+                    <div className="space-y-5">
+                        <Input
+                        label = "Name :"
+                        placeholder = "Enter your name"
+                        {...register("name", {
+                            required: true
+                        })}
+                        />
+
+                        <Input
+                        label="Email: "
+                        placeholder = "Enter your email"
+                        type = "email"
+                        {...register("email", {
+                            required: true,
+                            validate: {
+                                matchPatern: (value) => /^\w+([.-]?\w+)*@\w([.-]?\w+)*(\.\w{2,3})+$/.test(value) || "Email address must be a valid address"
+                            }
+                        })}
+                        />
+
+                        <Input
+                        label = "Password"
+                        type = "password"
+                        placeholder = "Enter your password"
+                        {...register("password", {
+                            required: true
+                        })}
+                        />
+
+                        <Button
+                        type = "submit"
+                        className = "w-full"
+                        >Create Account</Button>
+                    </div>
+
+                </form>
+
+            </div>
+
+        </div>
+    );
+}
+
+export default Signup;
+=== FILE: \src\components\container\Container.jsx ===
+
+
+function Container({children}) {
+    return (
+        <div className="w-full max-w-7xl mx-auto px-4">
+            {children}
+        </div>
+    );
+}
+
+export default Container;
+=== FILE: \src\components\Footer\Footer.jsx ===
+import React from 'react'
+import { Link } from 'react-router-dom'
+import {Logo} from '../index'
+
+function Footer() {
+  return (
+    <section className="relative overflow-hidden py-10 bg-gray-400 border border-t-2 border-t-black">
+            <div className="relative z-10 mx-auto max-w-7xl px-4">
+                <div className="-m-6 flex flex-wrap">
+                    <div className="w-full p-6 md:w-1/2 lg:w-5/12">
+                        <div className="flex h-full flex-col justify-between">
+                            <div className="mb-4 inline-flex items-center">
+                                <Logo width="100px" />
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-600">
+                                    &copy; Copyright 2023. All Rights Reserved by DevUI.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="w-full p-6 md:w-1/2 lg:w-2/12">
+                        <div className="h-full">
+                            <h3 className="tracking-px mb-9  text-xs font-semibold uppercase text-gray-500">
+                                Company
+                            </h3>
+                            <ul>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Features
+                                    </Link>
+                                </li>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Pricing
+                                    </Link>
+                                </li>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Affiliate Program
+                                    </Link>
+                                </li>
+                                <li>
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Press Kit
+                                    </Link>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div className="w-full p-6 md:w-1/2 lg:w-2/12">
+                        <div className="h-full">
+                            <h3 className="tracking-px mb-9  text-xs font-semibold uppercase text-gray-500">
+                                Support
+                            </h3>
+                            <ul>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Account
+                                    </Link>
+                                </li>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Help
+                                    </Link>
+                                </li>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Contact Us
+                                    </Link>
+                                </li>
+                                <li>
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Customer Support
+                                    </Link>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                    <div className="w-full p-6 md:w-1/2 lg:w-3/12">
+                        <div className="h-full">
+                            <h3 className="tracking-px mb-9  text-xs font-semibold uppercase text-gray-500">
+                                Legals
+                            </h3>
+                            <ul>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Terms &amp; Conditions
+                                    </Link>
+                                </li>
+                                <li className="mb-4">
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Privacy Policy
+                                    </Link>
+                                </li>
+                                <li>
+                                    <Link
+                                        className=" text-base font-medium text-gray-900 hover:text-gray-700"
+                                        to="/"
+                                    >
+                                        Licensing
+                                    </Link>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+  )
+}
+
+export default Footer
+=== FILE: \src\components\Header\Header.jsx ===
+import React from "react";
+import { Container, Logo, LogoutBtn } from "../index"
+import { Link } from "react-router-dom";
+import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
+
+function Header() {
+
+    const authStatus = useSelector((state) => state.auth.status)
+    const navigate = useNavigate()
+
+    const navItems = [
+        {
+            name: 'Home',
+            slug: "/",
+            active: true
+        },
+        {
+            name: 'Login',
+            slug: "/login",
+            active: !authStatus
+        },
+        {
+            name: 'Signup',
+            slug: "/signup",
+            active: !authStatus
+        },
+        {
+            name: 'All Posts',
+            slug: "/all-posts",
+            active: authStatus
+        },
+        {
+            name: 'Add Post',
+            slug: "/add-post",
+            active: authStatus
+        }
+    ]
+
+    return (
+        <header className="py-3 shadow bg-gray-500">
+            <Container>
+                <nav className="flex">
+                    <div className="mr-4">
+                        <Link to="/">
+                            <Logo width="70px" />
+                        </Link>
+                    </div>
+
+                    <ul className="flex ml-auto">
+                        {navItems.map((item) =>
+                            item.active ? (
+                                <li key={item.name}>
+                                    <button
+                                        onClick={() => navigate(item.slug)}
+                                        className="inline-block px-6 py-2 duration-200 hover:bg-blue-100 rounded-full"
+                                    >
+                                        {item.name}
+                                    </button>
+                                </li>
+                            ) : null
+                        )}
+                        {authStatus && (
+                            <li>
+                                <LogoutBtn />
+                            </li>
+                        )}
+                    </ul>
+                </nav>
+            </Container>
+        </header>
+    );
+}
+
+export default Header
+=== FILE: \src\components\Header\LogoutBtn.jsx ===
+import { useDispatch } from "react-redux";
+import authService from "../../appwrite/auth";
+import { logout } from "../../store/authSlice";
+
+function LogoutBtn() {
+    const dispatch = useDispatch();
+
+    const logoutHandler = () => {
+        authService.logout()
+        .then(()=> dispatch(logout()))
+    }
+    return (
+        <button
+        className="inline-block px-6 py-2 duration-200 hover:bg-blue-100 rounded-full"
+        onClick={logoutHandler}
+        >
+        Logout
+        </button>
+    );
+}
+
+export default LogoutBtn
+
+=== FILE: \src\components\post-form\PostForm.jsx ===
+import React, { useCallback, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { Button, Input, RTE, Select } from "../index";
+import appwriteService from "../../appwrite/config";
+import { useNavigate } from "react-router-dom";
+import { useSelector } from "react-redux";
+
+export default function PostForm({ post }) {
+    const { register, handleSubmit, watch, setValue, control, getValues } = useForm({
+        defaultValues: {
+            title: post?.title || "",
+            slug: post?.$id || "",
+            content: post?.content || "",
+            status: post?.status || "active",
+        },
+    });
+
+    const navigate = useNavigate();
+    const userData = useSelector((state) => state.auth.userData);
+
+    const submit = async (data) => {
+        if (post) {
+            const file = data.image[0] ? await appwriteService.uploadFile(data.image[0]) : null;
+
+            if (file) {
+                appwriteService.deleteFile(post.featuredImage);
+            }
+
+            const dbPost = await appwriteService.updatePost(post.$id, { ...data, featuredImage: file ? file.$id : undefined, });
+
+            if (dbPost) {
+                navigate(`/post/${dbPost.$id}`);
+            }
+        }
+        else {
+            const file = await appwriteService.uploadFile(data.image[0]);
+
+            if (file) {
+                const fileId = file.$id;
+                data.featuredImage = fileId;
+                const dbPost = await appwriteService.createPost({ ...data, userId: userData.$id });
+
+                if (dbPost) {
+                    navigate(`/post/${dbPost.$id}`);
+                }
+            }
+        }
+    };
+
+    const slugTransform = useCallback((value) => {
+        if (value && typeof value === "string")
+            return value
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-zA-Z\d]+/g, "-");
+    }, []);
+
+    useEffect(() => {
+        const subscription = watch((value, { name }) => {
+            if (name === "title") {
+                setValue("slug", slugTransform(value.title), { shouldValidate: true });
+            }
+        });
+
+        return () => subscription.unsubscribe();
+    }, [watch, slugTransform, setValue]);
+
+    return (
+        <form onSubmit={handleSubmit(submit)} className="flex flex-wrap">
+            <div className="w-2/3 px-2">
+                <Input
+                    label="Title :"
+                    placeholder="Title"
+                    className="mb-4"
+                    {...register("title", { required: true })}
+                />
+                <Input
+                    label="Slug :"
+                    placeholder="Slug"
+                    className="mb-4"
+                    {...register("slug", { required: true })}
+                    onInput={(e) => {
+                        setValue("slug", slugTransform(e.currentTarget.value), { shouldValidate: true });
+                    }}
+                />
+                <RTE label="Content :" name="content" control={control} defaultValue={getValues("content")} />
+            </div>
+            <div className="w-1/3 px-2">
+                <Input
+                    label="Featured Image :"
+                    type="file"
+                    className="mb-4"
+                    accept="image/png, image/jpg, image/jpeg, image/gif"
+                    {...register("image", { required: !post })}
+                />
+                {post && (
+                    <div className="w-full mb-4">
+                        <img
+                            src={appwriteService.getFilePreview(post.featuredImage)}
+                            alt={post.title}
+                            className="rounded-lg"
+                        />
+                    </div>
+                )}
+                <Select
+                    options={["active", "inactive"]}
+                    label="Status"
+                    className="mb-4"
+                    {...register("status", { required: true })}
+                />
+                <Button type="submit" bgColor={post ? "bg-green-500" : undefined} className="w-full">
+                    {post ? "Update" : "Submit"}
+                </Button>
+            </div>
+        </form>
+    );
+
+}
+=== FILE: \src\conf\conf.js ===
+const conf = {
+    aapwriteUrl: String(import.meta.env.VITE_APPWRITE_URL),
+    aapwriteProjectId: String(import.meta.env.VITE_APPWRITE_PROJECT_ID),
+    aapwriteDatabaseId: String(import.meta.env.VITE_APPWRITE_DATABASE_ID),
+    aapwriteCollectionId: String(import.meta.env.VITE_APPWRITE_COLLECTION_ID),
+    aapwriteBucketId: String(import.meta.env.VITE_APPWRITE_BUCKET_ID),
+}
+
+export default conf
+=== FILE: \src\pages\AddPost.jsx ===
+import { Container, PostForm } from "../components";
+function AddPost() {
+    return (
+        <div className="py-8">
+            <Container>
+                <PostForm />
+            </Container>
+        </div>
+    );
+}
+
+export default AddPost;
+=== FILE: \src\pages\AllPosts.jsx ===
+import { useEffect, useState } from "react";
+import { Container, PostCard } from "../components";
+import appwriteService from "../appwrite/config"
+
+function AllPosts() {
+    const [posts, setPosts] = useState([]);
+
+    useEffect(() => {
+        appwriteService.getPosts([])
+            .then((posts) => {
+                if (posts) {
+                    setPosts(posts.documents);
+                }
+            });
+
+    }, []);
+
+    return (
+        <div className="w-full py-8">
+            <Container>
+                {posts.map((post) => (
+                    <div key={post.$id} className="p-2 w-1/4">
+                        <PostCard post={post} />
+                    </div>
+                ))}
+            </Container>
+        </div>
+    );
+}
+
+export default AllPosts;
+=== FILE: \src\pages\EditPost.jsx ===
+import { useEffect, useState } from "react";
+import { Container, PostForm } from "../components";
+import appwriteService from "../appwrite/config"
+import { useNavigate, useParams } from "react-router-dom";
+
+function EditPost() {
+
+    const [post, setPost] = useState(null);
+    const { slug } = useParams();
+    const navigate = useNavigate();
+
+    useEffect(() => {
+        if (slug) {
+            appwriteService.getPost(slug)
+                .then((post) => {
+                    if (post) {
+                        setPost(post);
+                    }
+                });
+        }
+        else {
+            navigate('/');
+        }
+    }, [slug, navigate]);
+
+    return post ? (
+        <div className="py-8">
+            <Container>
+                <PostForm post={post} />
+            </Container>
+        </div>
+    ) : null;
+}
+
+export default EditPost;
+=== FILE: \src\pages\Home.jsx ===
+import { useEffect, useState } from 'react'
+import appwriteService from "../appwrite/config";
+import { Container, PostCard } from '../components'
+
+
+function Home() {
+
+    const [posts, setPosts] = useState([]);
+
+    useEffect(() => {
+        appwriteService.getPosts()
+            .then((posts) => {
+                if(posts)
+                setPosts(posts.documents);
+            });
+    }, []);
+
+    if (posts.length === 0) {
+        return (
+            <div className='w-full py-8 mt-4 text-center'>
+                <Container>
+                    <div className='flex flex-wrap'>
+                        <div className='p-2 w-full'>
+                            <h1 className='text-2xl font-bold hover:text-gray-500'>
+                                Login to read posts
+                            </h1>
+                        </div>
+                    </div>
+                </Container>
+            </div>
+        )
+    }
+
+    return (
+        <div className='w-full py-8'>
+            <Container>
+                <div className='flex flex-wrap'>
+                    {posts.map((post) => (
+                        <div key={post.$id} className='p-2 w-1/4'>
+                            <PostCard {...post} />
+                        </div>
+                    ))}
+                </div>
+            </Container>
+        </div>
+    )
+}
+
+export default Home;
+=== FILE: \src\pages\Login.jsx ===
+import { Login as loginComponent } from "../components";
+function Login() {
+    return (
+        <div className="py-8">
+            <loginComponent />
+        </div>
+    );
+}
+
+export default Login;
+=== FILE: \src\pages\Post.jsx ===
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import appwriteService from "../appwrite/config";
+import { Button, Container } from "../components";
+import parse from "html-react-parser";
+import { useSelector } from "react-redux";
+
+export default function Post() {
+    const [post, setPost] = useState(null);
+    const { slug } = useParams();
+    const navigate = useNavigate();
+
+    const userData = useSelector((state) => state.auth.userData);
+
+    const isAuthor = post && userData ? post.userId === userData.$id : false;
+
+    useEffect(() => {
+        if (slug) {
+            appwriteService.getPost(slug).then((post) => {
+                if (post) setPost(post);
+                else navigate("/");
+            });
+        } else navigate("/");
+    }, [slug, navigate]);
+
+    const deletePost = () => {
+        appwriteService.deletePost(post.$id).then((status) => {
+            if (status) {
+                appwriteService.deleteFile(post.featuredImage);
+                navigate("/");
+            }
+        });
+    };
+
+    return post ? (
+        <div className="py-8">
+            <Container>
+                <div className="w-full flex justify-center mb-4 relative border rounded-xl p-2">
+                    <img
+                        src={appwriteService.getFilePreview(post.featuredImage)}
+                        alt={post.title}
+                        className="rounded-xl"
+                    />
+
+                    {isAuthor && (
+                        <div className="absolute right-6 top-6">
+                            <Link to={`/edit-post/${post.$id}`}>
+                                <Button bgColor="bg-green-500" className="mr-3">
+                                    Edit
+                                </Button>
+                            </Link>
+                            <Button bgColor="bg-red-500" onClick={deletePost}>
+                                Delete
+                            </Button>
+                        </div>
+                    )}
+                </div>
+                <div className="w-full mb-6">
+                    <h1 className="text-2xl font-bold">{post.title}</h1>
+                </div>
+                <div className="browser-css">
+                    {parse(post.content)}
+                </div>
+            </Container>
+        </div>
+    ) : null;
+}
+=== FILE: \src\pages\Signup.jsx ===
+import { Signup as SignupComponent } from "../components";
+function Signup() {
+    return (
+        <div className="py-8">
+            <SignupComponent />
+        </div>
+    );
+}
+
+export default Signup;
+=== FILE: \src\store\authSlice.js ===
+import { createSlice } from "@reduxjs/toolkit";
+
+const initialState = {
+    status : false,
+    userData: null
+}
+
+const authSlice = createSlice({
+    name: "auth",
+    initialState,
+    reducers: {
+        login: (state, action) => {
+            state.status = true;
+            state.userData = action.payload.userData;
+        },
+        logout: (state) => {
+            state.status = false;
+            state.userData = null;
+        }
+     }
+})
+
+export const {login, logout} = authSlice.actions;
+
+export default authSlice.reducer;
+=== FILE: \src\store\store.js ===
+import { configureStore } from "@reduxjs/toolkit";
+import authSlice from "./authSlice"
+
+const store = configureStore({
+    reducer: {
+        auth: authSlice,
+    }
+})
+
+export default store;
